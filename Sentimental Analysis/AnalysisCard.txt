@@ -1,0 +1,124 @@
+import React, { useState } from 'react';
+import { motion } from 'framer-motion';
+import { Card, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { ChevronDown, ChevronUp, Trash2, Sparkles } from 'lucide-react';
+import SentimentMeter from './SentimentMeter';
+import KeywordCloud from './KeywordCloud';
+import TextHighlighter from './TextHighlighter';
+
+export default function AnalysisCard({ analysis, onDelete, index }) {
+  const [expanded, setExpanded] = useState(false);
+
+  const getSentimentBadge = () => {
+    const styles = {
+      positive: 'bg-emerald-100 text-emerald-700 border-emerald-200',
+      negative: 'bg-red-100 text-red-700 border-red-200',
+      neutral: 'bg-gray-100 text-gray-700 border-gray-200'
+    };
+    return styles[analysis.sentiment] || styles.neutral;
+  };
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 20 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ delay: index * 0.05 }}
+    >
+      <Card className="overflow-hidden border-0 shadow-sm hover:shadow-md transition-shadow bg-white">
+        <CardContent className="p-0">
+          <div className="p-5">
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2 mb-3">
+                  <Badge className={`${getSentimentBadge()} border font-medium`}>
+                    {analysis.sentiment}
+                  </Badge>
+                  <span className="text-sm text-gray-500">
+                    {(analysis.confidence * 100).toFixed(0)}% confidence
+                  </span>
+                  {analysis.source && (
+                    <Badge variant="outline" className="text-xs">
+                      {analysis.source}
+                    </Badge>
+                  )}
+                </div>
+                <p className="text-gray-700 line-clamp-2">
+                  {analysis.text}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setExpanded(!expanded)}
+                  className="h-8 w-8"
+                >
+                  {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                </Button>
+                {onDelete && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => onDelete(analysis.id)}
+                    className="h-8 w-8 text-gray-400 hover:text-red-500"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {expanded && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              className="border-t bg-gray-50/50"
+            >
+              <div className="p-5 space-y-6">
+                <div>
+                  <h4 className="text-sm font-medium text-gray-900 mb-3">Sentiment Breakdown</h4>
+                  <SentimentMeter
+                    positive={analysis.positive_score || 0}
+                    negative={analysis.negative_score || 0}
+                    neutral={analysis.neutral_score || 0}
+                    sentiment={analysis.sentiment}
+                  />
+                </div>
+
+                {analysis.keywords && analysis.keywords.length > 0 && (
+                  <div>
+                    <h4 className="text-sm font-medium text-gray-900 mb-3">Key Sentiment Drivers</h4>
+                    <KeywordCloud keywords={analysis.keywords} />
+                  </div>
+                )}
+
+                <div>
+                  <h4 className="text-sm font-medium text-gray-900 mb-3">Highlighted Text</h4>
+                  <div className="bg-white rounded-lg p-4 border">
+                    <TextHighlighter text={analysis.text} keywords={analysis.keywords} />
+                  </div>
+                </div>
+
+                {analysis.explanation && (
+                  <div>
+                    <h4 className="text-sm font-medium text-gray-900 mb-3 flex items-center gap-2">
+                      <Sparkles className="h-4 w-4 text-indigo-500" />
+                      AI Explanation
+                    </h4>
+                    <div className="bg-gradient-to-r from-indigo-50 to-purple-50 rounded-lg p-4 border border-indigo-100">
+                      <p className="text-gray-700 text-sm">{analysis.explanation}</p>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          )}
+        </CardContent>
+      </Card>
+    </motion.div>
+  );
+}

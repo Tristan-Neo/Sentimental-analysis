@@ -1,0 +1,88 @@
+import React from 'react';
+import { motion } from 'framer-motion';
+import { TrendingUp, TrendingDown, Minus, BarChart3, Target, MessageSquare } from 'lucide-react';
+
+export default function StatsOverview({ analyses }) {
+  const totalCount = analyses.length;
+  
+  const sentimentCounts = {
+    positive: analyses.filter(a => a.sentiment === 'positive').length,
+    negative: analyses.filter(a => a.sentiment === 'negative').length,
+    neutral: analyses.filter(a => a.sentiment === 'neutral').length
+  };
+
+  const avgConfidence = totalCount > 0 
+    ? analyses.reduce((acc, a) => acc + (a.confidence || 0), 0) / totalCount 
+    : 0;
+
+  const dominantSentiment = Object.entries(sentimentCounts)
+    .sort((a, b) => b[1] - a[1])[0];
+
+  const stats = [
+    {
+      label: 'Total Analyzed',
+      value: totalCount,
+      icon: MessageSquare,
+      color: 'text-indigo-600',
+      bg: 'bg-indigo-50'
+    },
+    {
+      label: 'Positive',
+      value: sentimentCounts.positive,
+      percentage: totalCount > 0 ? ((sentimentCounts.positive / totalCount) * 100).toFixed(0) : 0,
+      icon: TrendingUp,
+      color: 'text-emerald-600',
+      bg: 'bg-emerald-50'
+    },
+    {
+      label: 'Negative',
+      value: sentimentCounts.negative,
+      percentage: totalCount > 0 ? ((sentimentCounts.negative / totalCount) * 100).toFixed(0) : 0,
+      icon: TrendingDown,
+      color: 'text-red-600',
+      bg: 'bg-red-50'
+    },
+    {
+      label: 'Neutral',
+      value: sentimentCounts.neutral,
+      percentage: totalCount > 0 ? ((sentimentCounts.neutral / totalCount) * 100).toFixed(0) : 0,
+      icon: Minus,
+      color: 'text-gray-600',
+      bg: 'bg-gray-100'
+    },
+    {
+      label: 'Avg Confidence',
+      value: `${(avgConfidence * 100).toFixed(0)}%`,
+      icon: Target,
+      color: 'text-purple-600',
+      bg: 'bg-purple-50'
+    }
+  ];
+
+  return (
+    <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+      {stats.map((stat, index) => (
+        <motion.div
+          key={stat.label}
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: index * 0.05 }}
+          className="bg-white rounded-2xl p-4 border border-gray-100 shadow-sm"
+        >
+          <div className="flex items-center gap-3">
+            <div className={`p-2 rounded-xl ${stat.bg}`}>
+              <stat.icon className={`h-5 w-5 ${stat.color}`} />
+            </div>
+            <div>
+              <p className="text-2xl font-bold text-gray-900">{stat.value}</p>
+              <p className="text-xs text-gray-500">
+                {stat.label}
+                {stat.percentage !== undefined && ` (${stat.percentage}%)`}
+              </p>
+            </div>
+          </div>
+        </motion.div>
+      ))}
+    </div>
+  );
+}

@@ -1,0 +1,318 @@
+import React from 'react';
+import { PieChart, Pie, Cell, ResponsiveContainer, Legend, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid, RadialBarChart, RadialBar, AreaChart, Area, LineChart, Line } from 'recharts';
+import { motion } from 'framer-motion';
+
+const COLORS = {
+  positive: '#10b981',
+  positiveGradient: ['#10b981', '#34d399'],
+  negative: '#ef4444',
+  negativeGradient: ['#ef4444', '#f87171'],
+  neutral: '#6b7280',
+  neutralGradient: ['#6b7280', '#9ca3af'],
+  primary: '#6366f1',
+  primaryGradient: ['#6366f1', '#818cf8']
+};
+
+const CustomTooltip = ({ active, payload, label }) => {
+  if (active && payload && payload.length) {
+    return (
+      <div className="bg-white/95 backdrop-blur-sm px-4 py-3 rounded-xl shadow-xl border border-gray-100">
+        <p className="font-semibold text-gray-900">{label || payload[0]?.name}</p>
+        {payload.map((entry, index) => (
+          <p key={index} className="text-sm" style={{ color: entry.color || entry.fill }}>
+            {entry.name}: <span className="font-medium">{entry.value}</span>
+          </p>
+        ))}
+      </div>
+    );
+  }
+  return null;
+};
+
+export function SentimentPieChart({ data }) {
+  const chartData = [
+    { name: 'Positive', value: data.positive || 0, color: COLORS.positive, emoji: '😊' },
+    { name: 'Negative', value: data.negative || 0, color: COLORS.negative, emoji: '😞' },
+    { name: 'Neutral', value: data.neutral || 0, color: COLORS.neutral, emoji: '😐' }
+  ].filter(d => d.value > 0);
+
+  const total = chartData.reduce((sum, d) => sum + d.value, 0);
+
+  const renderCustomLabel = ({ cx, cy, midAngle, innerRadius, outerRadius, percent, name, emoji }) => {
+    const RADIAN = Math.PI / 180;
+    const radius = outerRadius + 30;
+    const x = cx + radius * Math.cos(-midAngle * RADIAN);
+    const y = cy + radius * Math.sin(-midAngle * RADIAN);
+
+    if (percent < 0.05) return null;
+
+    return (
+      <text x={x} y={y} textAnchor={x > cx ? 'start' : 'end'} dominantBaseline="central" className="text-sm font-medium fill-gray-700">
+        {emoji} {(percent * 100).toFixed(0)}%
+      </text>
+    );
+  };
+
+  return (
+    <div className="relative">
+      <ResponsiveContainer width="100%" height={300}>
+        <PieChart>
+          <defs>
+            <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+              <feDropShadow dx="0" dy="4" stdDeviation="8" floodOpacity="0.15"/>
+            </filter>
+            <linearGradient id="positiveGradient" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#10b981" />
+              <stop offset="100%" stopColor="#34d399" />
+            </linearGradient>
+            <linearGradient id="negativeGradient" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#ef4444" />
+              <stop offset="100%" stopColor="#f87171" />
+            </linearGradient>
+            <linearGradient id="neutralGradient" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#6b7280" />
+              <stop offset="100%" stopColor="#9ca3af" />
+            </linearGradient>
+          </defs>
+          <Pie
+            data={chartData}
+            cx="50%"
+            cy="50%"
+            innerRadius={70}
+            outerRadius={110}
+            paddingAngle={4}
+            dataKey="value"
+            label={renderCustomLabel}
+            labelLine={false}
+            animationBegin={0}
+            animationDuration={800}
+            animationEasing="ease-out"
+            style={{ filter: 'url(#shadow)' }}
+          >
+            {chartData.map((entry, index) => (
+              <Cell 
+                key={index} 
+                fill={`url(#${entry.name.toLowerCase()}Gradient)`}
+                stroke="white"
+                strokeWidth={3}
+              />
+            ))}
+          </Pie>
+          <Tooltip content={<CustomTooltip />} />
+        </PieChart>
+      </ResponsiveContainer>
+      <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 text-center">
+        <p className="text-3xl font-bold text-gray-900">{total}</p>
+        <p className="text-xs text-gray-500 uppercase tracking-wide">Total</p>
+      </div>
+    </div>
+  );
+}
+
+export function ConfidenceBarChart({ analyses }) {
+  const chartData = analyses.slice(0, 10).map((a, i) => ({
+    name: `#${i + 1}`,
+    confidence: parseFloat((a.confidence * 100).toFixed(0)),
+    sentiment: a.sentiment,
+    fill: a.sentiment === 'positive' ? COLORS.positive : a.sentiment === 'negative' ? COLORS.negative : COLORS.neutral
+  }));
+
+  return (
+    <ResponsiveContainer width="100%" height={300}>
+      <BarChart data={chartData} margin={{ top: 20, right: 20, left: 0, bottom: 20 }}>
+        <defs>
+          <linearGradient id="confidenceGradient" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#6366f1" stopOpacity={1}/>
+            <stop offset="100%" stopColor="#6366f1" stopOpacity={0.6}/>
+          </linearGradient>
+        </defs>
+        <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
+        <XAxis 
+          dataKey="name" 
+          tick={{ fontSize: 11, fill: '#64748b' }}
+          axisLine={{ stroke: '#e2e8f0' }}
+          tickLine={false}
+        />
+        <YAxis 
+          domain={[0, 100]} 
+          tick={{ fontSize: 11, fill: '#64748b' }}
+          axisLine={false}
+          tickLine={false}
+          tickFormatter={(v) => `${v}%`}
+        />
+        <Tooltip content={<CustomTooltip />} />
+        <Bar 
+          dataKey="confidence" 
+          radius={[8, 8, 0, 0]}
+          animationDuration={800}
+        >
+          {chartData.map((entry, index) => (
+            <Cell key={index} fill={entry.fill} fillOpacity={0.85} />
+          ))}
+        </Bar>
+      </BarChart>
+    </ResponsiveContainer>
+  );
+}
+
+export function SentimentTrendChart({ analyses }) {
+  const sortedAnalyses = [...analyses].reverse().slice(0, 20);
+  const chartData = sortedAnalyses.map((a, i) => ({
+    index: i + 1,
+    positive: a.positive_score * 100,
+    negative: a.negative_score * 100,
+    neutral: a.neutral_score * 100
+  }));
+
+  return (
+    <ResponsiveContainer width="100%" height={300}>
+      <AreaChart data={chartData} margin={{ top: 20, right: 20, left: 0, bottom: 20 }}>
+        <defs>
+          <linearGradient id="positiveArea" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={COLORS.positive} stopOpacity={0.4}/>
+            <stop offset="100%" stopColor={COLORS.positive} stopOpacity={0}/>
+          </linearGradient>
+          <linearGradient id="negativeArea" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={COLORS.negative} stopOpacity={0.4}/>
+            <stop offset="100%" stopColor={COLORS.negative} stopOpacity={0}/>
+          </linearGradient>
+          <linearGradient id="neutralArea" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={COLORS.neutral} stopOpacity={0.4}/>
+            <stop offset="100%" stopColor={COLORS.neutral} stopOpacity={0}/>
+          </linearGradient>
+        </defs>
+        <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
+        <XAxis 
+          dataKey="index" 
+          tick={{ fontSize: 11, fill: '#64748b' }}
+          axisLine={{ stroke: '#e2e8f0' }}
+          tickLine={false}
+        />
+        <YAxis 
+          tick={{ fontSize: 11, fill: '#64748b' }}
+          axisLine={false}
+          tickLine={false}
+          tickFormatter={(v) => `${v}%`}
+        />
+        <Tooltip content={<CustomTooltip />} />
+        <Area 
+          type="monotone" 
+          dataKey="positive" 
+          stroke={COLORS.positive} 
+          strokeWidth={2}
+          fill="url(#positiveArea)" 
+          name="Positive"
+        />
+        <Area 
+          type="monotone" 
+          dataKey="negative" 
+          stroke={COLORS.negative} 
+          strokeWidth={2}
+          fill="url(#negativeArea)" 
+          name="Negative"
+        />
+        <Area 
+          type="monotone" 
+          dataKey="neutral" 
+          stroke={COLORS.neutral} 
+          strokeWidth={2}
+          fill="url(#neutralArea)" 
+          name="Neutral"
+        />
+      </AreaChart>
+    </ResponsiveContainer>
+  );
+}
+
+export function SentimentRadialChart({ data }) {
+  const total = (data.positive || 0) + (data.negative || 0) + (data.neutral || 0);
+  const chartData = [
+    { name: 'Positive', value: total > 0 ? ((data.positive || 0) / total) * 100 : 0, fill: COLORS.positive },
+    { name: 'Neutral', value: total > 0 ? ((data.neutral || 0) / total) * 100 : 0, fill: COLORS.neutral },
+    { name: 'Negative', value: total > 0 ? ((data.negative || 0) / total) * 100 : 0, fill: COLORS.negative }
+  ];
+
+  return (
+    <ResponsiveContainer width="100%" height={300}>
+      <RadialBarChart 
+        cx="50%" 
+        cy="50%" 
+        innerRadius="30%" 
+        outerRadius="90%" 
+        data={chartData} 
+        startAngle={180} 
+        endAngle={0}
+      >
+        <RadialBar
+          minAngle={15}
+          background={{ fill: '#f1f5f9' }}
+          clockWise
+          dataKey="value"
+          cornerRadius={10}
+          animationDuration={800}
+        />
+        <Legend 
+          iconSize={10} 
+          layout="horizontal" 
+          verticalAlign="bottom"
+          formatter={(value) => <span className="text-xs text-gray-600">{value}</span>}
+        />
+        <Tooltip content={<CustomTooltip />} />
+      </RadialBarChart>
+    </ResponsiveContainer>
+  );
+}
+
+export function ComparativeChart({ sources }) {
+  const chartData = Object.entries(sources).map(([name, data]) => ({
+    name: name.length > 12 ? name.substring(0, 12) + '...' : name,
+    Positive: data.positive || 0,
+    Negative: data.negative || 0,
+    Neutral: data.neutral || 0
+  }));
+
+  return (
+    <ResponsiveContainer width="100%" height={320}>
+      <BarChart data={chartData} margin={{ top: 20, right: 20, left: 0, bottom: 60 }}>
+        <defs>
+          <linearGradient id="barPositive" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={COLORS.positive} stopOpacity={1}/>
+            <stop offset="100%" stopColor={COLORS.positive} stopOpacity={0.7}/>
+          </linearGradient>
+          <linearGradient id="barNegative" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={COLORS.negative} stopOpacity={1}/>
+            <stop offset="100%" stopColor={COLORS.negative} stopOpacity={0.7}/>
+          </linearGradient>
+          <linearGradient id="barNeutral" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={COLORS.neutral} stopOpacity={1}/>
+            <stop offset="100%" stopColor={COLORS.neutral} stopOpacity={0.7}/>
+          </linearGradient>
+        </defs>
+        <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
+        <XAxis 
+          dataKey="name" 
+          tick={{ fontSize: 11, fill: '#64748b' }}
+          axisLine={{ stroke: '#e2e8f0' }}
+          tickLine={false}
+          angle={-45}
+          textAnchor="end"
+          height={60}
+        />
+        <YAxis 
+          tick={{ fontSize: 11, fill: '#64748b' }}
+          axisLine={false}
+          tickLine={false}
+        />
+        <Tooltip content={<CustomTooltip />} />
+        <Legend 
+          verticalAlign="top"
+          height={36}
+          formatter={(value) => <span className="text-xs text-gray-600">{value}</span>}
+        />
+        <Bar dataKey="Positive" fill="url(#barPositive)" radius={[6, 6, 0, 0]} animationDuration={800} />
+        <Bar dataKey="Negative" fill="url(#barNegative)" radius={[6, 6, 0, 0]} animationDuration={800} />
+        <Bar dataKey="Neutral" fill="url(#barNeutral)" radius={[6, 6, 0, 0]} animationDuration={800} />
+      </BarChart>
+    </ResponsiveContainer>
+  );
+}

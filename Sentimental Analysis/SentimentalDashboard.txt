@@ -1,0 +1,442 @@
+import React, { useState, useEffect } from 'react';
+import { motion } from 'framer-motion';
+import { base44 } from "@/api/base44Client";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { toast } from "sonner";
+import { 
+  Brain, 
+  BarChart3, 
+  Settings2, 
+  Sparkles, 
+  RefreshCw, 
+  Trash2,
+  AlertTriangle,
+  Info
+} from 'lucide-react';
+
+import TextInputForm from '@/components/sentiment/TextInputForm';
+import AnalysisCard from '@/components/sentiment/AnalysisCard';
+import StatsOverview from '@/components/sentiment/StatsOverview';
+import ExportPanel from '@/components/sentiment/ExportPanel';
+import { SentimentPieChart, ConfidenceBarChart, ComparativeChart, SentimentTrendChart, SentimentRadialChart } from '@/components/sentiment/SentimentChart';
+import { Alert, AlertDescription } from "@/components/ui/alert";
+
+export default function SentimentDashboard() {
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const queryClient = useQueryClient();
+
+  const { data: analyses = [], isLoading } = useQuery({
+    queryKey: ['sentiment-analyses'],
+    queryFn: () => base44.entities.SentimentAnalysis.list('-created_date', 100)
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (id) => base44.entities.SentimentAnalysis.delete(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['sentiment-analyses'] });
+      toast.success('Analysis deleted');
+    }
+  });
+
+  const [error, setError] = useState(null);
+
+  const analyzeSentiment = async (textsToAnalyze) => {
+    setIsAnalyzing(true);
+    setError(null);
+    const batchId = Date.now().toString();
+    let successCount = 0;
+    let failedCount = 0;
+    
+    try {
+      // Validate input
+      if (!textsToAnalyze || textsToAnalyze.length === 0) {
+        throw new Error('No texts provided for analysis');
+      }
+
+      if (textsToAnalyze.some(t => !t.text || t.text.trim().length === 0)) {
+        throw new Error('One or more texts are empty');
+      }
+
+      if (textsToAnalyze.some(t => t.text.length > 5000)) {
+        throw new Error('Text exceeds maximum length of 5000 characters');
+      }
+
+      // Process in batches of 5 for efficiency
+      const batchSize = 5;
+      const results = [];
+      
+      for (let i = 0; i < textsToAnalyze.length; i += batchSize) {
+        const batch = textsToAnalyze.slice(i, i + batchSize);
+        
+        const batchResults = await Promise.allSettled(
+          batch.map(async ({ text, source }) => {
+            try {
+              const result = await base44.integrations.Core.InvokeLLM({
+                prompt: `Analyze the sentiment of the following text and provide a detailed analysis.
+
+Text to analyze: "${text}"
+
+Provide your analysis in the following JSON format:
+{
+  "sentiment": "positive" | "negative" | "neutral",
+  "confidence": 0.0-1.0 (how confident you are in this classification),
+  "positive_score": 0.0-1.0 (probability of positive sentiment),
+  "negative_score": 0.0-1.0 (probability of negative sentiment),
+  "neutral_score": 0.0-1.0 (probability of neutral sentiment),
+  "keywords": [
+    {"word": "keyword1", "sentiment": "positive|negative|neutral", "weight": 0.0-1.0},
+    {"word": "keyword2", "sentiment": "positive|negative|neutral", "weight": 0.0-1.0}
+  ],
+  "explanation": "A clear, concise explanation of why this text received this sentiment classification, highlighting the key factors that influenced the decision."
+}
+
+Important:
+- The three scores should sum to approximately 1.0
+- Extract 3-8 keywords that drive the sentiment
+- Weight indicates importance (higher = more impactful)
+- Be specific in the explanation about which words/phrases influenced the sentiment`,
+                response_json_schema: {
+                  type: 'object',
+                  properties: {
+                    sentiment: { type: 'string', enum: ['positive', 'negative', 'neutral'] },
+                    confidence: { type: 'number' },
+                    positive_score: { type: 'number' },
+                    negative_score: { type: 'number' },
+                    neutral_score: { type: 'number' },
+                    keywords: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        properties: {
+                          word: { type: 'string' },
+                          sentiment: { type: 'string' },
+                          weight: { type: 'number' }
+                        }
+                      }
+                    },
+                    explanation: { type: 'string' }
+                  }
+                }
+              });
+
+              // Validate response
+              if (!result || !result.sentiment) {
+                throw new Error('Invalid response from AI');
+              }
+
+              return {
+                text,
+                source,
+                batch_id: batchId,
+                sentiment: result.sentiment,
+                confidence: Math.min(1, Math.max(0, result.confidence || 0.5)),
+                positive_score: Math.min(1, Math.max(0, result.positive_score || 0)),
+                negative_score: Math.min(1, Math.max(0, result.negative_score || 0)),
+                neutral_score: Math.min(1, Math.max(0, result.neutral_score || 0)),
+                keywords: result.keywords || [],
+                explanation: result.explanation || ''
+              };
+            } catch (err) {
+              console.error('Individual analysis failed:', err);
+              throw err;
+            }
+          })
+        );
+        
+        // Process results
+        const successfulResults = batchResults
+          .filter(r => r.status === 'fulfilled')
+          .map(r => r.value);
+        
+        failedCount += batchResults.filter(r => r.status === 'rejected').length;
+        successCount += successfulResults.length;
+        
+        if (successfulResults.length > 0) {
+          results.push(...successfulResults);
+          await base44.entities.SentimentAnalysis.bulkCreate(successfulResults);
+        }
+      }
+
+      queryClient.invalidateQueries({ queryKey: ['sentiment-analyses'] });
+      
+      if (failedCount > 0 && successCount > 0) {
+        toast.warning(`Analyzed ${successCount} texts. ${failedCount} failed.`);
+      } else if (failedCount > 0 && successCount === 0) {
+        throw new Error('All analyses failed. Please try again.');
+      } else {
+        toast.success(`Successfully analyzed ${successCount} text${successCount > 1 ? 's' : ''}`);
+      }
+      
+    } catch (err) {
+      console.error('Analysis failed:', err);
+      setError(err.message || 'Failed to analyze text. Please try again.');
+      toast.error(err.message || 'Failed to analyze text');
+    } finally {
+      setIsAnalyzing(false);
+    }
+  };
+
+  const clearAllAnalyses = async () => {
+    if (!confirm('Are you sure you want to delete all analyses?')) return;
+    
+    try {
+      await Promise.all(analyses.map(a => base44.entities.SentimentAnalysis.delete(a.id)));
+      queryClient.invalidateQueries({ queryKey: ['sentiment-analyses'] });
+      toast.success('All analyses cleared');
+    } catch (error) {
+      toast.error('Failed to clear analyses');
+    }
+  };
+
+  // Calculate distribution data
+  const distributionData = {
+    positive: analyses.filter(a => a.sentiment === 'positive').length,
+    negative: analyses.filter(a => a.sentiment === 'negative').length,
+    neutral: analyses.filter(a => a.sentiment === 'neutral').length
+  };
+
+  // Calculate source-based comparison
+  const sourceData = analyses.reduce((acc, a) => {
+    const source = a.source || 'Unknown';
+    if (!acc[source]) {
+      acc[source] = { positive: 0, negative: 0, neutral: 0 };
+    }
+    acc[source][a.sentiment]++;
+    return acc;
+  }, {});
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-indigo-50/30">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {/* Header */}
+        <motion.div 
+          initial={{ opacity: 0, y: -20 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="mb-8"
+        >
+          <div className="flex items-center justify-between flex-wrap gap-4">
+            <div className="flex items-center gap-4">
+              <div className="p-3 bg-gradient-to-br from-indigo-500 to-purple-600 rounded-2xl shadow-lg shadow-indigo-500/25">
+                <Brain className="h-8 w-8 text-white" />
+              </div>
+              <div>
+                <h1 className="text-3xl font-bold text-gray-900">Sentiment Analysis</h1>
+                <p className="text-gray-500 mt-1">Analyze emotional tone in text content</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-3">
+              <ExportPanel analyses={analyses} />
+              {analyses.length > 0 && (
+                <Button 
+                  variant="outline" 
+                  onClick={clearAllAnalyses}
+                  className="text-red-600 hover:text-red-700 hover:bg-red-50"
+                >
+                  <Trash2 className="h-4 w-4 mr-2" />
+                  Clear All
+                </Button>
+              )}
+            </div>
+          </div>
+        </motion.div>
+
+        {/* Stats Overview */}
+        {analyses.length > 0 && (
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.1 }}
+            className="mb-8"
+          >
+            <StatsOverview analyses={analyses} />
+          </motion.div>
+        )}
+
+        <div className="grid lg:grid-cols-3 gap-8">
+          {/* Input Panel */}
+          <motion.div
+            initial={{ opacity: 0, x: -20 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ delay: 0.2 }}
+            className="lg:col-span-1"
+          >
+            <Card className="border-0 shadow-lg bg-white/80 backdrop-blur">
+              <CardHeader className="pb-4">
+                <CardTitle className="flex items-center gap-2 text-lg">
+                  <Sparkles className="h-5 w-5 text-indigo-500" />
+                  Analyze Text
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <TextInputForm onAnalyze={analyzeSentiment} isLoading={isAnalyzing} />
+              </CardContent>
+            </Card>
+
+            {/* Error Display */}
+            {error && (
+              <Alert variant="destructive" className="mt-4">
+                <AlertTriangle className="h-4 w-4" />
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            )}
+
+            {/* Model Info */}
+            <Card className="border-0 shadow-sm bg-amber-50/50 mt-6">
+              <CardContent className="p-4">
+                <div className="flex gap-3">
+                  <Info className="h-5 w-5 text-amber-600 flex-shrink-0 mt-0.5" />
+                  <div className="text-sm text-amber-800">
+                    <p className="font-medium mb-1">Model Limitations</p>
+                    <ul className="text-xs space-y-1 text-amber-700">
+                      <li>• Sarcasm and irony may be misinterpreted</li>
+                      <li>• Cultural context may affect accuracy</li>
+                      <li>• Confidence &lt; 70% indicates ambiguity</li>
+                      <li>• Domain-specific language may need context</li>
+                      <li>• Max 5000 characters per text</li>
+                    </ul>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          </motion.div>
+
+          {/* Results Panel */}
+          <motion.div
+            initial={{ opacity: 0, x: 20 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ delay: 0.3 }}
+            className="lg:col-span-2"
+          >
+            <Tabs defaultValue="results" className="space-y-6">
+              <TabsList className="bg-white shadow-sm border p-1">
+                <TabsTrigger value="results" className="data-[state=active]:bg-indigo-50 data-[state=active]:text-indigo-700">
+                  Results
+                </TabsTrigger>
+                <TabsTrigger value="charts" className="data-[state=active]:bg-indigo-50 data-[state=active]:text-indigo-700">
+                  Visualizations
+                </TabsTrigger>
+                <TabsTrigger value="compare" className="data-[state=active]:bg-indigo-50 data-[state=active]:text-indigo-700">
+                  Compare Sources
+                </TabsTrigger>
+              </TabsList>
+
+              <TabsContent value="results" className="space-y-4">
+                {isLoading ? (
+                  <div className="flex items-center justify-center py-20">
+                    <RefreshCw className="h-8 w-8 text-indigo-500 animate-spin" />
+                  </div>
+                ) : analyses.length === 0 ? (
+                  <Card className="border-0 shadow-sm">
+                    <CardContent className="py-20 text-center">
+                      <BarChart3 className="h-16 w-16 text-gray-300 mx-auto mb-4" />
+                      <h3 className="text-lg font-medium text-gray-900 mb-2">No analyses yet</h3>
+                      <p className="text-gray-500">Enter some text to get started with sentiment analysis</p>
+                    </CardContent>
+                  </Card>
+                ) : (
+                  <div className="space-y-3">
+                    {analyses.map((analysis, index) => (
+                      <AnalysisCard
+                        key={analysis.id}
+                        analysis={analysis}
+                        index={index}
+                        onDelete={(id) => deleteMutation.mutate(id)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </TabsContent>
+
+              <TabsContent value="charts">
+                {analyses.length === 0 ? (
+                  <Card className="border-0 shadow-sm">
+                    <CardContent className="py-20 text-center">
+                      <BarChart3 className="h-16 w-16 text-gray-300 mx-auto mb-4" />
+                      <p className="text-gray-500">Analyze some texts to see visualizations</p>
+                    </CardContent>
+                  </Card>
+                ) : (
+                  <div className="space-y-6">
+                    <div className="grid md:grid-cols-2 gap-6">
+                      <Card className="border-0 shadow-lg bg-gradient-to-br from-white to-slate-50/50">
+                        <CardHeader>
+                          <CardTitle className="text-base flex items-center gap-2">
+                            <div className="w-2 h-2 rounded-full bg-indigo-500"></div>
+                            Sentiment Distribution
+                          </CardTitle>
+                        </CardHeader>
+                        <CardContent>
+                          <SentimentPieChart data={distributionData} />
+                        </CardContent>
+                      </Card>
+                      <Card className="border-0 shadow-lg bg-gradient-to-br from-white to-slate-50/50">
+                        <CardHeader>
+                          <CardTitle className="text-base flex items-center gap-2">
+                            <div className="w-2 h-2 rounded-full bg-purple-500"></div>
+                            Sentiment Gauge
+                          </CardTitle>
+                        </CardHeader>
+                        <CardContent>
+                          <SentimentRadialChart data={distributionData} />
+                        </CardContent>
+                      </Card>
+                    </div>
+                    <div className="grid md:grid-cols-2 gap-6">
+                      <Card className="border-0 shadow-lg bg-gradient-to-br from-white to-slate-50/50">
+                        <CardHeader>
+                          <CardTitle className="text-base flex items-center gap-2">
+                            <div className="w-2 h-2 rounded-full bg-emerald-500"></div>
+                            Confidence by Analysis
+                          </CardTitle>
+                        </CardHeader>
+                        <CardContent>
+                          <ConfidenceBarChart analyses={analyses} />
+                        </CardContent>
+                      </Card>
+                      <Card className="border-0 shadow-lg bg-gradient-to-br from-white to-slate-50/50">
+                        <CardHeader>
+                          <CardTitle className="text-base flex items-center gap-2">
+                            <div className="w-2 h-2 rounded-full bg-amber-500"></div>
+                            Sentiment Trend
+                          </CardTitle>
+                        </CardHeader>
+                        <CardContent>
+                          <SentimentTrendChart analyses={analyses} />
+                        </CardContent>
+                      </Card>
+                    </div>
+                  </div>
+                )}
+              </TabsContent>
+
+              <TabsContent value="compare">
+                {Object.keys(sourceData).length < 2 ? (
+                  <Card className="border-0 shadow-sm">
+                    <CardContent className="py-20 text-center">
+                      <BarChart3 className="h-16 w-16 text-gray-300 mx-auto mb-4" />
+                      <h3 className="text-lg font-medium text-gray-900 mb-2">Not enough data</h3>
+                      <p className="text-gray-500">Analyze texts from at least 2 different sources to compare</p>
+                    </CardContent>
+                  </Card>
+                ) : (
+                  <Card className="border-0 shadow-sm">
+                    <CardHeader>
+                      <CardTitle className="text-base">Sentiment by Source</CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      <ComparativeChart sources={sourceData} />
+                    </CardContent>
+                  </Card>
+                )}
+              </TabsContent>
+            </Tabs>
+          </motion.div>
+        </div>
+      </div>
+    </div>
+  );
+}

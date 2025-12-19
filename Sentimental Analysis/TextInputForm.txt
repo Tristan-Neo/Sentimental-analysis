@@ -1,0 +1,211 @@
+import React, { useState } from 'react';
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Upload, Send, FileText, Loader2 } from 'lucide-react';
+import { base44 } from "@/api/base44Client";
+import { toast } from "sonner";
+
+export default function TextInputForm({ onAnalyze, isLoading }) {
+  const [text, setText] = useState('');
+  const [source, setSource] = useState('Customer Review');
+  const [batchTexts, setBatchTexts] = useState('');
+  const [activeTab, setActiveTab] = useState('single');
+  const [uploadLoading, setUploadLoading] = useState(false);
+
+  const handleSingleSubmit = () => {
+    if (!text.trim()) {
+      toast.error('Please enter some text to analyze');
+      return;
+    }
+    onAnalyze([{ text: text.trim(), source }]);
+    setText('');
+  };
+
+  const handleBatchSubmit = () => {
+    const texts = batchTexts
+      .split('\n')
+      .map(t => t.trim())
+      .filter(t => t.length > 0);
+    
+    if (texts.length === 0) {
+      toast.error('Please enter at least one text to analyze');
+      return;
+    }
+    
+    if (texts.length > 50) {
+      toast.error('Maximum 50 texts per batch');
+      return;
+    }
+
+    onAnalyze(texts.map(t => ({ text: t, source })));
+    setBatchTexts('');
+  };
+
+  const handleFileUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setUploadLoading(true);
+    
+    try {
+      const fileExtension = file.name.split('.').pop()?.toLowerCase();
+      
+      // Read file content directly
+      const fileContent = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = (event) => resolve(event.target?.result);
+        reader.onerror = () => reject(new Error('Failed to read file'));
+        reader.readAsText(file);
+      });
+
+      let texts = [];
+
+      if (fileExtension === 'csv') {
+        // Parse CSV - assume first column contains text, skip header
+        const lines = fileContent.split('\n').filter(line => line.trim());
+        if (lines.length > 1) {
+          // Skip header row
+          texts = lines.slice(1).map(line => {
+            // Handle CSV with quotes
+            const match = line.match(/^"([^"]*)"/) || line.match(/^([^,]*)/);
+            return match ? match[1].trim() : line.split(',')[0].trim();
+          }).filter(t => t.length > 0);
+        } else {
+          texts = lines.map(line => line.split(',')[0].trim()).filter(t => t.length > 0);
+        }
+      } else {
+        // TXT file - each line is a text to analyze
+        texts = fileContent.split('\n')
+          .map(line => line.trim())
+          .filter(line => line.length > 0);
+      }
+
+      if (texts.length === 0) {
+        toast.error('No text found in file');
+        return;
+      }
+
+      // Limit to 50 texts
+      const limitedTexts = texts.slice(0, 50);
+      
+      onAnalyze(limitedTexts.map(t => ({ 
+        text: t, 
+        source: source 
+      })));
+      
+      toast.success(`Loaded ${limitedTexts.length} texts from file${texts.length > 50 ? ' (limited to 50)' : ''}`);
+    } catch (error) {
+      console.error('File processing error:', error);
+      toast.error('Failed to process file. Please check the file format.');
+    } finally {
+      setUploadLoading(false);
+      e.target.value = '';
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-4">
+        <div className="flex-1">
+          <Label className="text-sm text-gray-600">Source Label</Label>
+          <Select value={source} onValueChange={setSource}>
+            <SelectTrigger className="mt-1">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="Customer Review">Customer Review</SelectItem>
+              <SelectItem value="Social Media">Social Media</SelectItem>
+              <SelectItem value="Survey Response">Survey Response</SelectItem>
+              <SelectItem value="Support Ticket">Support Ticket</SelectItem>
+              <SelectItem value="Email">Email</SelectItem>
+              <SelectItem value="Other">Other</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+
+      <Tabs value={activeTab} onValueChange={setActiveTab}>
+        <TabsList className="grid grid-cols-3 w-full">
+          <TabsTrigger value="single">Single Text</TabsTrigger>
+          <TabsTrigger value="batch">Batch Entry</TabsTrigger>
+          <TabsTrigger value="upload">File Upload</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="single" className="space-y-4 mt-4">
+          <Textarea
+            placeholder="Enter text to analyze sentiment... (e.g., 'I absolutely loved this product! The quality exceeded my expectations.')"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            className="min-h-[120px] resize-none"
+          />
+          <Button 
+            onClick={handleSingleSubmit} 
+            disabled={isLoading || !text.trim()}
+            className="w-full bg-indigo-600 hover:bg-indigo-700"
+          >
+            {isLoading ? (
+              <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Analyzing...</>
+            ) : (
+              <><Send className="h-4 w-4 mr-2" /> Analyze Sentiment</>
+            )}
+          </Button>
+        </TabsContent>
+
+        <TabsContent value="batch" className="space-y-4 mt-4">
+          <Textarea
+            placeholder="Enter multiple texts, one per line (max 50)..."
+            value={batchTexts}
+            onChange={(e) => setBatchTexts(e.target.value)}
+            className="min-h-[160px] resize-none font-mono text-sm"
+          />
+          <div className="flex items-center justify-between">
+            <span className="text-sm text-gray-500">
+              {batchTexts.split('\n').filter(t => t.trim()).length} texts entered
+            </span>
+            <Button 
+              onClick={handleBatchSubmit} 
+              disabled={isLoading || !batchTexts.trim()}
+              className="bg-indigo-600 hover:bg-indigo-700"
+            >
+              {isLoading ? (
+                <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Processing...</>
+              ) : (
+                <><Send className="h-4 w-4 mr-2" /> Analyze All</>
+              )}
+            </Button>
+          </div>
+        </TabsContent>
+
+        <TabsContent value="upload" className="mt-4">
+          <div className="border-2 border-dashed border-gray-200 rounded-xl p-8 text-center hover:border-indigo-300 transition-colors">
+            <input
+              type="file"
+              accept=".csv,.txt"
+              onChange={handleFileUpload}
+              className="hidden"
+              id="file-upload"
+              disabled={uploadLoading || isLoading}
+            />
+            <label htmlFor="file-upload" className="cursor-pointer">
+              {uploadLoading ? (
+                <Loader2 className="h-12 w-12 mx-auto text-indigo-500 animate-spin" />
+              ) : (
+                <Upload className="h-12 w-12 mx-auto text-gray-400" />
+              )}
+              <p className="mt-4 text-sm text-gray-600">
+                {uploadLoading ? 'Processing file...' : 'Click to upload CSV or TXT'}
+              </p>
+              <p className="mt-1 text-xs text-gray-400">
+                File should contain text data for analysis
+              </p>
+            </label>
+          </div>
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}
